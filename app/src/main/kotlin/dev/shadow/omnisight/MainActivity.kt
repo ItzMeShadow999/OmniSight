@@ -4,11 +4,21 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.*
 import androidx.activity.compose.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
@@ -37,14 +47,7 @@ class MainActivity : ComponentActivity() {
         }
         schedule(this)
         setContent {
-            MaterialTheme(
-                darkColorScheme(
-                    primary = Color(0xFF9D7CFF),
-                    secondary = Color(0xFFE5486D),
-                    background = Color(0xFF0B0B0F),
-                    surface = Color(0xFF15151C)
-                )
-            ) { App() }
+            OmniTheme { App() }
         }
     }
 }
@@ -52,25 +55,45 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App() {
     var tab by remember { mutableIntStateOf(0) }
-    Scaffold(
-        topBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                TabRow(tab, Modifier.statusBarsPadding()) {
-                    listOf("Home", "Activity", "Repos", "Catalogue").forEachIndexed { i, n ->
-                        Tab(tab == i, { tab = i }, text = {
-                            Text(n, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        })
+    val names = listOf("Home", "Activity", "Repos", "Catalogue")
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+            .background(Brush.radialGradient(listOf(Accent.copy(alpha = .16f), Color.Transparent), Offset(200f, 0f), 900f))
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("OmniSight", style = MaterialTheme.typography.titleLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        names.forEachIndexed { i, n ->
+                            val sel = tab == i
+                            Surface(
+                                { tab = i }, Modifier.weight(1f).heightIn(min = 44.dp), shape = CircleShape,
+                                color = if (sel) Accent.copy(alpha = .16f) else Color.Transparent,
+                                border = BorderStroke(1.dp, Accent.copy(alpha = if (sel) .45f else .12f))
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        n, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (sel) Accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    ) { pad ->
-        Box(Modifier.padding(pad).padding(16.dp).fillMaxSize()) {
-            when (tab) {
-                0 -> Home()
-                1 -> Activity()
-                2 -> Repos()
-                else -> Toggles("*")
+        ) { pad ->
+            Box(Modifier.padding(pad).padding(horizontal = 16.dp).padding(top = 8.dp).fillMaxSize()) {
+                when (tab) {
+                    0 -> Home()
+                    1 -> Activity()
+                    2 -> Repos()
+                    else -> Toggles("*")
+                }
             }
         }
     }
@@ -91,9 +114,13 @@ fun Home() {
     var status by remember(seq) { mutableStateOf(s.p.getString("last", "Never synced")!!) }
     var user by remember(signedIn) { mutableStateOf(s.p.getString("user", "").orEmpty()) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (!signedIn) {
-            Text("Paste a classic token. Scopes: repo, notifications, read:user. 'repo' grants write access too; GitHub has no read-only classic scope for private repos.")
+            Panel {
+                Text("Connect GitHub", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(8.dp))
+                Dim("Paste a classic token. Scopes: repo, notifications, read:user. 'repo' grants write access too; GitHub has no read-only classic scope for private repos.")
+            }
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it; authErr = "" },
@@ -102,50 +129,76 @@ fun Home() {
                 visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth()
             )
-            if (authErr.isNotEmpty()) Text(authErr, color = MaterialTheme.colorScheme.secondary)
-            Button(
-                onClick = {
-                    val tok = input.trim()
-                    checking = true
-                    authErr = ""
-                    scope.launch {
-                        runCatching {
-                            withContext(Dispatchers.IO) {
-                                s.token = tok
-                                JSONObject(s.get("/user")).getString("login")
-                            }
-                        }.onSuccess { login ->
-                            s.p.edit().putString("user", login).apply()
-                            user = login
-                            input = ""
-                            signedIn = true
-                        }.onFailure { err ->
-                            s.token = null
-                            authErr = err.message ?: "Sign-in failed"
+            if (authErr.isNotEmpty()) Text(authErr, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodyMedium)
+            PrimaryButton(if (checking) "Verifying..." else "Sign in", input.isNotBlank() && !checking) {
+                val tok = input.trim()
+                checking = true
+                authErr = ""
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            s.token = tok
+                            JSONObject(s.get("/user")).getString("login")
                         }
-                        checking = false
+                    }.onSuccess { login ->
+                        s.p.edit().putString("user", login).apply()
+                        user = login
+                        input = ""
+                        signedIn = true
+                    }.onFailure { err ->
+                        s.token = null
+                        authErr = err.message ?: "Sign-in failed"
                     }
-                },
-                enabled = input.isNotBlank() && !checking
-            ) { Text(if (checking) "Verifying..." else "Sign in") }
+                    checking = false
+                }
+            }
         } else {
+            var allowed by remember {
+                mutableStateOf(Build.VERSION.SDK_INT < 33 || c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+            }
+            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
             val today = LocalDate.now(ZoneOffset.UTC).toString()
             key(seq, status) {
-                if (user.isNotBlank()) Text("Signed in as @$user", fontWeight = FontWeight.SemiBold)
-                Text("Repos monitored: ${(s.repos - s.paused).size}")
-                Text("Events stored: ${db.count("1")}")
-                Text("Events today (UTC): ${db.count("ts >= '$today'")}")
-                Text("Unread: ${db.count("read=0")}")
-                Text("API calls left this hour: ${s.p.getString("rate", "unknown")}")
-                Text("Last sync: $status")
+                Panel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(Accent.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
+                            Text(user.take(1).uppercase(), color = Accent, fontWeight = FontWeight.SemiBold)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(if (user.isNotBlank()) "@$user" else "Signed in", fontWeight = FontWeight.SemiBold)
+                            Dim("Last sync: $status")
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Stat("Unread", "${db.count("read=0")}", Modifier.weight(1f), hot = true)
+                    Stat("Events today (UTC)", "${db.count("ts >= '$today'")}", Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Stat("Events stored", "${db.count("1")}", Modifier.weight(1f))
+                    Stat("Repos monitored", "${(s.repos - s.paused).size}", Modifier.weight(1f))
+                }
+                Dim("API calls left this hour: ${s.p.getString("rate", "unknown")}")
             }
-            Text("Background checks run about every 15 minutes. Android may delay them.")
-            Button(
-                onClick = { scope.launch { status = withContext(Dispatchers.IO) { sync(c) } } },
-                enabled = !busy
-            ) { Text(if (busy) "Syncing..." else "Sync now") }
+            Panel {
+                Text("Notifications", fontWeight = FontWeight.SemiBold)
+                Dim(if (allowed) "Allowed. Only events that arrive after a repo's first sync trigger one." else "Blocked. Allow them or nothing will ever show.")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!allowed) Button({ ask.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow") }
+                    else OutlinedButton({ testNotify(c) }) { Text("Send test") }
+                    TextButton({
+                        runCatching { c.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                    }) { Text("Battery settings") }
+                }
+            }
+            Dim("Background checks run about every 15 minutes. Android may delay them.")
+            PrimaryButton(if (busy) "Syncing..." else "Sync now", !busy) {
+                scope.launch { status = withContext(Dispatchers.IO) { sync(c) } }
+            }
             TextButton({ s.logout(); signedIn = false; status = "Never synced" }, enabled = !busy) {
-                Text("Log out")
+                Text("Log out", color = MaterialTheme.colorScheme.secondary)
             }
         }
     }
@@ -161,7 +214,7 @@ fun Activity() {
     var rev by remember { mutableIntStateOf(0) }
     val items = remember(q, unread, rev, seq) { db.list(q, unread) }
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
             value = q,
             onValueChange = { q = it },
@@ -169,35 +222,45 @@ fun Activity() {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(unread, { unread = !unread }, { Text("Unread") })
+            Spacer(Modifier.weight(1f))
             TextButton({ db.exec("UPDATE e SET read=1"); rev++ }) { Text("Mark all read") }
             TextButton({ db.exec("UPDATE e SET hidden=1"); rev++ }) { Text("Clear") }
         }
         if (items.isEmpty()) {
-            Text(if (q.isNotBlank() || unread) "No matching events." else "Nothing here yet. Add repos, then sync.")
+            Panel {
+                Text(if (q.isNotBlank() || unread) "No matching events" else "All quiet", fontWeight = FontWeight.SemiBold)
+                Dim(if (q.isNotBlank() || unread) "Try a different search or clear the filter." else "Nothing here yet. Add repos, then sync.")
+            }
         }
-        LazyColumn {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(items, key = { it.id }) { e ->
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            db.exec("UPDATE e SET read=1 WHERE id=?", e.id)
-                            rev++
-                            if (e.url.isNotBlank()) {
-                                runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(e.url))) }
-                            }
+                Panel(onClick = {
+                    db.exec("UPDATE e SET read=1 WHERE id=?", e.id)
+                    rev++
+                    if (e.url.isNotBlank()) {
+                        runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(e.url))) }
+                    }
+                }) {
+                    Row {
+                        if (!e.read) Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(Accent))
+                        else Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                e.title,
+                                fontWeight = if (e.read) FontWeight.Normal else FontWeight.SemiBold,
+                                color = if (e.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            val meta = listOf(e.repo, e.actor, e.ts.take(16).replace('T', ' '))
+                                .filter { it.isNotBlank() }
+                                .joinToString("  •  ")
+                            Dim(meta)
                         }
-                        .padding(vertical = 8.dp)
-                ) {
-                    Text(e.title, fontWeight = if (e.read) FontWeight.Normal else FontWeight.Bold)
-                    val meta = listOf(e.repo, e.actor, e.ts.take(16).replace('T', ' '))
-                        .filter { it.isNotBlank() }
-                        .joinToString("  •  ")
-                    Text(meta, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                HorizontalDivider()
             }
         }
     }
@@ -244,7 +307,7 @@ fun Repos() {
         return
     }
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },
@@ -252,8 +315,8 @@ fun Repos() {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Row {
-            TextButton(
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
                 enabled = !busy && input.isNotBlank(),
                 onClick = {
                     val r = parseRepoInput(input)
@@ -275,8 +338,8 @@ fun Repos() {
                         msg = "Use owner/repo or a GitHub URL"
                     }
                 }
-            ) { Text("Add") }
-            TextButton(
+            ) { Text("Add", style = MaterialTheme.typography.labelLarge) }
+            OutlinedButton(
                 enabled = !busy,
                 onClick = {
                     busy = true
@@ -290,13 +353,16 @@ fun Repos() {
                         busy = false
                     }
                 }
-            ) { Text(if (busy) "Working..." else "Import all mine") }
+            ) { Text(if (busy) "Working..." else "Import all mine", style = MaterialTheme.typography.labelLarge) }
         }
-        if (msg.isNotEmpty()) Text(msg)
-        LazyColumn {
+        if (msg.isNotEmpty()) Dim(msg)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(repos.sorted(), key = { it }) { r ->
-                Column(Modifier.fillMaxWidth()) {
-                    Text(r, Modifier.clickable { open = r }.fillMaxWidth().padding(top = 12.dp))
+                Panel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(r, Modifier.weight(1f).clickable { open = r }, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (r in paused) Pill("Paused")
+                    }
                     Row {
                         TextButton({ open = r }) { Text("Configure") }
                         TextButton({
@@ -308,10 +374,9 @@ fun Repos() {
                             paused = paused - r
                             s.put("repos", repos)
                             s.clearRepoState(r)
-                        }) { Text("Remove") }
+                        }) { Text("Remove", color = MaterialTheme.colorScheme.secondary) }
                     }
                 }
-                HorizontalDivider()
             }
         }
     }
@@ -330,7 +395,7 @@ fun Toggles(repo: String) {
         }
     }
 
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OutlinedTextField(
             value = q,
             onValueChange = { q = it },
@@ -341,24 +406,26 @@ fun Toggles(repo: String) {
         if (repo != "*" && s.hasOverrides(repo)) {
             TextButton({ s.clearOverrides(repo); rev++ }) { Text("Reset repo overrides to Catalogue defaults") }
         }
-        LazyColumn {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(list, key = { it.key }) { k ->
                 var on by remember(repo, rev) { mutableStateOf(s.on(repo, k.key)) }
                 val overridden = remember(repo, rev, on) { s.isOverridden(repo, k.key) }
-                Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(k.label)
-                        val note = if (overridden) "${k.group}. ${k.how} (custom for repo)" else "${k.group}. ${k.how}"
-                        Text(note, style = MaterialTheme.typography.bodySmall)
+                Panel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(k.label)
+                            Dim(if (overridden) "${k.group}. ${k.how} (custom for repo)" else "${k.group}. ${k.how}")
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(
+                            checked = on && k.live,
+                            onCheckedChange = {
+                                on = it
+                                s.set(repo, k.key, it)
+                            },
+                            enabled = k.live
+                        )
                     }
-                    Switch(
-                        checked = on && k.live,
-                        onCheckedChange = {
-                            on = it
-                            s.set(repo, k.key, it)
-                        },
-                        enabled = k.live
-                    )
                 }
             }
         }

@@ -519,6 +519,10 @@ private fun notify(c: Context, e: Ev) {
     )
 }
 
+fun testNotify(c: Context) = notify(
+    c, Ev("test:${System.currentTimeMillis()}", "OmniSight", "", "inbox", "Test notification: it works", "", Instant.now().toString())
+)
+
 class SyncWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         runCatching { sync(applicationContext) }
